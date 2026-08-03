@@ -6,14 +6,15 @@
 # Description: A beautifully styled argparse formatter with rich formatting and multi-config support
 # License: MIT
 
-from rich_argparse import RawDescriptionRichHelpFormatter, _lazy_rich as rr#, RichHelpFormatter
-from typing import ClassVar
+from rich_argparse import RawDescriptionRichHelpFormatter, _lazy_rich as rr
+from typing import ClassVar, Optional
 from rich.syntax import Syntax
 import argparse
 import os
 import sys
 from envdot import load_env  # type: ignore
 from pathlib import Path  # type: ignore
+
 
 def get_config_file():
     config_file = None
@@ -71,34 +72,44 @@ def get_config_file():
 
 load_env(get_config_file())
 
-class CustomRichHelpFormatter(RawDescriptionRichHelpFormatter):
-    """A custom argparse:formatter_class with modified styles."""
 
-    def __init__(self, prog, epilog=None, width=None, max_help_position=24, indent_increment=2):
-        super().__init__(prog)
+class CustomRichHelpFormatter(RawDescriptionRichHelpFormatter):
+    """A custom argparse.HelpFormatter with Rich support, custom syntax styling, and error handling."""
+
+    def __init__(
+        self,
+        prog: str,
+        epilog: Optional[str] = None,
+        width: Optional[int] = None,
+        max_help_position: int = 24,
+        indent_increment: int = 2,
+    ):
+        super().__init__(
+            prog,
+            indent_increment=indent_increment,
+            max_help_position=max_help_position,
+            width=width,
+        )
         if epilog is not None:
             self.epilog = epilog
-        if width is not None:
-            self.width = width
-        self._max_help_position = max_help_position
-        self._indent_increment = indent_increment
-        
+
     styles: ClassVar[dict[str, rr.StyleType]] = {
-        "argparse.args": os.getenv("RCHF_ARGS", "bold #FFFF00"),  # Changed from cyan
-        "argparse.groups": os.getenv("RCHF_GROUPS", "#AA55FF"),   # Changed from dark_orange
-        "argparse.help": os.getenv("RCHF_HELP", "bold #00FFFF"),    # Changed from default
-        "argparse.metavar": os.getenv("RCHF_METAVAR", "bold #FF55FF"), # Changed from dark_cyan
-        "argparse.syntax": os.getenv("RCHF_SYNTAX", "underline"), # Changed from bold
-        "argparse.text": os.getenv("RCHF_TEXT", "white"),   # Changed from default
-        "argparse.prog": os.getenv("RCHF_PROG", "bold #00AAFF italic"),     # Changed from grey50
-        "argparse.default": os.getenv("RCHF_DEFAULT", "bold"), # Changed from italic
+        "argparse.args": os.getenv("RCHF_ARGS", "bold #FFFF00"),
+        "argparse.groups": os.getenv("RCHF_GROUPS", "#AA55FF"),
+        "argparse.help": os.getenv("RCHF_HELP", "bold #00FFFF"),
+        "argparse.metavar": os.getenv("RCHF_METAVAR", "bold #FF55FF"),
+        "argparse.syntax": os.getenv("RCHF_SYNTAX", "underline"),
+        "argparse.text": os.getenv("RCHF_TEXT", "white"),
+        "argparse.prog": os.getenv("RCHF_PROG", "bold #00AAFF italic"),
+        "argparse.default": os.getenv("RCHF_DEFAULT", "bold"),
+        # Style used by rich_argparse when rendering parser.error(...) outputs
+        "argparse.error": os.getenv("RCHF_ERROR", "bold #FF557F"),
     }
-    
-    def format_help(self):
+
+    def format_help(self) -> str:
         help_text = super().format_help()
-        # Add a newline in front of the usage if not there
+        # Ensure a clean leading newline before Usage
         if not help_text.lstrip().startswith("Usage:"):
-            # Cari posisi Usage
             idx = help_text.find("Usage:")
             if idx > 0:
                 help_text = help_text[:idx] + "\n" + help_text[idx:]
@@ -107,37 +118,46 @@ class CustomRichHelpFormatter(RawDescriptionRichHelpFormatter):
         elif not help_text.startswith("\n"):
             help_text = "\n" + help_text
         return help_text
-    
+
     def _rich_fill_text(self, text: rr.Text, width: int, indent: rr.Text) -> rr.Text:
-        # Split per baris, pertahankan baris kosong
         lines = text.plain.splitlines()
-        return rr.Text("\n").join(
-            indent + rr.Text(line, style=text.style) for line in lines
-        ) + "\n\n"
-        
+        return (
+            rr.Text("\n").join(
+                indent + rr.Text(line, style=text.style) for line in lines
+            )
+            + "\n\n"
+        )
+
     def add_text(self, text):
         if text is argparse.SUPPRESS or text is None:
             return
+
         if isinstance(text, str):
-            lines = text.strip().splitlines()
-            indent = " " * getattr(self, "_current_indent", 2)
-            if len(indent) < 2:
-                indent = " " * 2
-            # Detection: If all rows are commands (python, $, or spaces), display all as syntax
+            # Replace non-breaking spaces with standard space
+            text_clean = text.replace("\xa0", " ")
+            lines = text_clean.strip().splitlines()
+
+            indent_len = max(2, getattr(self, "_current_indent", 2))
+            indent = " " * indent_len
+
+            # Detection: If all rows are shell commands (python, $, or indented)
             is_all_code = all(
-                l.strip().startswith(("python", "$")) or l.startswith("  ") for l in lines if l.strip()
+                l.strip().startswith(("python", "$")) or l.startswith("  ")
+                for l in lines
+                if l.strip()
             )
-            # print(f"Detected all code: {is_all_code}, lines: {lines}")
+
             if len(lines) > 0 and (is_all_code or len(lines) > 1):
-                # If there is a title (the first line is not an order), display the title
-                if len(lines) > 1 and not (lines[0].strip().startswith(("python", "$")) or lines[0].startswith("  ")):
-                    # print(f"Adding title: {lines[0]}")
+                # If the first line is a section title (not a command)
+                if len(lines) > 1 and not (
+                    lines[0].strip().startswith(("python", "$"))
+                    or lines[0].startswith("  ")
+                ):
                     self.add_renderable(rr.Text(lines[0], style="#007F74 bold"))
                     code_lines = lines[1:]
                 else:
-                    # print("No title detected, using all lines as code.")
                     code_lines = lines
-                # Add indentation to all line code
+
                 code = "\n".join(f"{indent}{l.strip()}" for l in code_lines)
                 if code.strip():
                     self.add_renderable(
@@ -145,5 +165,29 @@ class CustomRichHelpFormatter(RawDescriptionRichHelpFormatter):
                     )
                 return
             else:
-                text = rr.Text(text, style=self.styles["argparse.text"])
-        super().add_text(text)  # type: ignore
+                text = rr.Text(text_clean, style=self.styles["argparse.text"])
+
+        super().add_text(text)
+
+
+class RichArgumentParser(argparse.ArgumentParser):
+    """
+    ArgumentParser subclass that forces parser.error() to render in full Rich color 
+    using CustomRichHelpFormatter styles.
+    """
+
+    def error(self, message: str):
+        self.print_usage(sys.stderr)
+
+        # Get configured error style from CustomRichHelpFormatter or environment
+        error_style = CustomRichHelpFormatter.styles.get("argparse.error", "bold #FF557F")
+
+        # Try rendering with Rich Console if available
+        try:
+            from rich.console import Console
+            console = Console(stderr=True)
+            console.print(f"\n[{error_style}]error: {message}[/]\n")
+        except Exception:
+            sys.stderr.write(f"\nerror: {message}\n")
+
+        sys.exit(2)

@@ -6,7 +6,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "rchf"
-version = "1.0.3"
+version = "1.0.4"
 description = "Custom Rich Help Formatter - A beautifully styled argparse formatter with rich formatting and multi-config support"
 readme = "README.md"
 requires-python = ">=3.8"
